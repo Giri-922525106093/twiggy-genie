@@ -1,0 +1,20 @@
+{
+  "name": "twiggy-genie-pro",
+  "version": "3.0.0",
+  "description": "Twiggy Genie Pro — AI Food Ordering over MCP with Guardrails, SSE Live Tracking, Group Cart, Preference Memory & Eval Harness",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "eval": "node eval.js",
+    "test:mcp": "node test-mcp.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "uuid": "^10.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+} 

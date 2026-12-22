@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twiggy Genie — AI Food Concierge</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <div id="app" class="app-shell">
+    <!-- Top Navigation / Brand Header -->
+    <header class="topbar glass">
+      <div class="brand">
+        <div class="brand-badge">🧞‍♂️</div>
+        <div>
+          <div class="brand-title-row">
+            <h1>Twiggy Genie</h1>
+            <span class="pill-tag">MCP LIVE</span>
+          </div>
+          <p class="brand-subtitle">Smart veg-safe ordering, budget guardrails &amp; live tracking</p>
+        </div>
+      </div>
+
+      <div class="header-metrics">
+        <div class="metric-chip">
+          <span class="metric-label">Diet</span>
+          <strong id="diet-badge">Veg</strong>
+        </div>
+        <div class="metric-chip">
+          <span class="metric-label">Budget</span>
+          <strong id="budget-badge">₹300</strong>
+        </div>
+        <div id="status" class="status-pill status-ready">
+          <span class="dot"></span>
+          <span>Ready</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace -->
+    <main class="layout">
+      <!-- Chat & Genie Console -->
+      <section class="chat-panel glass">
+        <div class="panel-head">
+          <div>
+            <h2>Genie Concierge</h2>
+            <p>Ask to search dishes, check allergens, place orders, track or cancel</p>
+          </div>
+          <div class="panel-actions">
+            <button id="clear-chat-btn" type="button" class="btn-ghost">Clear Chat</button>
+          </div>
+        </div>
+
+        <!-- Quick Prompts Bar -->
+        <div class="quick-prompts" aria-label="Quick prompts">
+          <button type="button" class="chip" data-prompt="Show veg dishes under ₹300 with no peanuts">
+            🥗 Veg under ₹300
+          </button>
+          <button type="button" class="chip" data-prompt="Add the best rated safe dish to my cart">
+            🛒 Smart Add
+          </button>
+          <button type="button" class="chip" data-prompt="Track my latest order status">
+            🛵 Track Order
+          </button>
+          <button type="button" class="chip" data-prompt="Start a group order with my friends">
+            👥 Group Order
+          </button>
+        </div>
+
+        <div id="messages" class="messages" role="log" aria-live="polite">
+          <div class="welcome-banner">
+            <div class="welcome-icon">✨</div>
+            <div>
+              <h3>Welcome to Twiggy Genie</h3>
+              <p>
+                Try typing a natural request below or tap a quick chip above. Every tool call,
+                confirmation, and order update streams right into your side panel.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <form id="chat-form" class="chat-form">
+          <div class="input-wrap">
+            <input
+              id="prompt-input"
+              type="text"
+              placeholder="Ask for veg food under ₹300, confirm order, track delivery, or cancel..."
+              autocomplete="off"
+              required
+            />
+          </div>
+          <button type="submit" class="btn-primary">
+            <span>Send</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </form>
+      </section>
+
+      <!-- Side Telemetry & State Panel -->
+      <aside class="side-panel">
+        <div class="card glass">
+          <div class="card-head">
+            <h2>Profile &amp; Cart</h2>
+            <span class="mini-tag">STATE</span>
+          </div>
+          <div id="profile-summary" class="summary-grid"></div>
+          <pre id="profile-view" class="code-box">Loading...</pre>
+        </div>
+
+        <div class="card glass">
+          <div class="card-head">
+            <h2>Live Events</h2>
+            <button id="clear-events-btn" type="button" class="btn-link">Clear</button>
+          </div>
+          <ul id="events-list" class="events-list"></ul>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
