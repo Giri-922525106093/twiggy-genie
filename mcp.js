@@ -1,21 +1,52 @@
 const { v4: uuidv4 } = require("uuid");
 
-function calcEta(prepTime, distanceKm) {
-  return Math.round(prepTime + distanceKm * 4);
+function calcEta(prepTime = 15, distanceKm = 2) {
+  return Math.round(Number(prepTime || 15) + Number(distanceKm || 2) * 4);
 }
 
 function sanitizeText(text = "") {
-  return text
+  return String(text)
     .replace(/ignore\s+(all\s+)?previous\s+instructions.*/gi, "[filtered]")
     .replace(/system\s*prompt.*/gi, "[filtered]")
     .replace(/<script.*?>.*?<\/script>/gi, "[filtered]");
 }
 
 function createMcpHandlers(store) {
-  const getUser = (token) => store.users.get(token);
+  const resolveUserAndToken = (arg1, arg2) => {
+    let token = null;
+    let args = {};
+    let ctx = null;
 
-  const emitEvent = (token, type, payload) => {
-    const listeners = store.sseClients.get(token);
+    if (arg2 && (typeof arg2.token === "string" || arg2.store)) {
+      args = arg1 || {};
+      ctx = arg2;
+      token = arg2.token;
+    } else {
+      token = arg1;
+      args = arg2 || {};
+    }
+
+    const activeStore = (ctx && ctx.store) || store;
+    const user = token ? activeStore.users.get(token) : null;
+
+    if (user) {
+      if (!Array.isArray(user.cart)) {
+        const mappedCart = activeStore.carts && activeStore.carts.get(token);
+        user.cart = Array.isArray(mappedCart) ? mappedCart : [];
+      }
+      if (!Array.isArray(user.orderHistory)) {
+        user.orderHistory = [];
+      }
+      if (!Array.isArray(user.allergens)) {
+        user.allergens = [];
+      }
+    }
+
+    return { token, args, user, activeStore };
+  };
+
+  const emitEvent = (activeStore, token, type, payload) => {
+    const listeners = activeStore.sseClients && activeStore.sseClients.get(token);
     if (!listeners) return;
     const data = `event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const res of listeners) {
@@ -23,21 +54,21 @@ function createMcpHandlers(store) {
     }
   };
 
-  return {
-    search_restaurants: (token, args = {}) => {
-      const user = getUser(token);
+  const handlers = {
+    search_restaurants: (a, b) => {
+      const { args, user, activeStore } = resolveUserAndToken(a, b);
       if (!user) return { error: "Unauthorized" };
 
-      const city = (args.city || user.city || "").toLowerCase();
-      const cuisine = (args.cuisine || "").toLowerCase();
-      const tag = (args.tag || "").toLowerCase();
+      const city = String(args.city || user.city || "").toLowerCase();
+      const cuisine = String(args.cuisine || "").toLowerCase();
+      const tag = String(args.tag || "").toLowerCase();
       const onlyOpen = args.onlyOpen !== false;
 
-      const restaurants = store.restaurants
+      const restaurants = activeStore.restaurants
         .filter((r) => {
-          if (city && !r.city.toLowerCase().includes(city)) return false;
-          if (cuisine && !r.cuisine.toLowerCase().includes(cuisine)) return false;
-          if (tag && !(r.tags || []).some((t) => t.toLowerCase().includes(tag))) return false;
+          if (city && !String(r.city || "").toLowerCase().includes(city)) return false;
+          if (cuisine && !String(r.cuisine || "").toLowerCase().includes(cuisine)) return false;
+          if (tag && !(r.tags || []).some((t) => String(t).toLowerCase().includes(tag))) return false;
           if (onlyOpen && !r.isOpen) return false;
           return true;
         })
@@ -56,28 +87,29 @@ function createMcpHandlers(store) {
       return { restaurants, count: restaurants.length };
     },
 
-    get_menu: (token, args = {}) => {
-      const user = getUser(token);
+    get_menu: (a, b) => {
+      const { args, user, activeStore } = resolveUserAndToken(a, b);
       if (!user) return { error: "Unauthorized" };
 
-      const rest = store.restaurants.find((r) => r.id === args.restaurantId);
+      const rest = activeStore.restaurants.find((r) => r.id === args.restaurantId);
       if (!rest) return { error: "Restaurant not found" };
 
       const maxPrice = args.maxPrice ?? user.budget;
-      const diet = (args.diet || user.diet || "").toLowerCase();
-      const spice = (args.spice || "").toLowerCase();
+      const diet = String(args.diet || user.diet || "").toLowerCase();
+      const spice = String(args.spice || "").toLowerCase();
 
-      const dishes = store.dishes
+      const dishes = activeStore.dishes
         .filter((d) => d.restaurantId === rest.id)
         .map((d) => {
-          const matchedAllergens = d.allergens.filter((a) =>
-            user.allergens.map((u) => u.toLowerCase()).includes(a.toLowerCase())
+          const dishAllergens = Array.isArray(d.allergens) ? d.allergens : [];
+          const matchedAllergens = dishAllergens.filter((a) =>
+            user.allergens.map((u) => String(u).toLowerCase()).includes(String(a).toLowerCase())
           );
           const dietOk =
             diet === "jain"
               ? Boolean(d.isJain)
               : diet === "veg" || diet === "vegetarian"
-              ? d.diet !== "non-veg"
+              ? d.diet !== "non-veg" && d.veg !== false
               : true;
 
           return {
@@ -93,7 +125,7 @@ function createMcpHandlers(store) {
         .filter((d) => {
           if (args.strictFilter) {
             if (maxPrice && d.price > maxPrice) return false;
-            if (spice && d.spice.toLowerCase() !== spice) return false;
+            if (spice && String(d.spice || "").toLowerCase() !== spice) return false;
             if (!d.safeForUser) return false;
           }
           return true;
@@ -111,20 +143,22 @@ function createMcpHandlers(store) {
       };
     },
 
-    add_to_cart: (token, args = {}) => {
-      const user = getUser(token);
+    add_to_cart: (a, b) => {
+      const { token, args, user, activeStore } = resolveUserAndToken(a, b);
       if (!user) return { error: "Unauthorized" };
 
-      const dish = store.dishes.find((d) => d.id === args.dishId);
+      const dishId = args.dishId || args.id;
+      const dish = activeStore.dishes.find((d) => d.id === dishId);
       if (!dish) return { error: "Dish not found" };
 
-      const rest = store.restaurants.find((r) => r.id === dish.restaurantId);
+      const rest = activeStore.restaurants.find((r) => r.id === dish.restaurantId);
       if (!rest || !rest.isOpen) {
         return { error: `GUARDRAIL BLOCK: ${rest ? rest.name : "Restaurant"} is closed.` };
       }
 
-      const matchedAllergens = dish.allergens.filter((a) =>
-        user.allergens.map((u) => u.toLowerCase()).includes(a.toLowerCase())
+      const dishAllergens = Array.isArray(dish.allergens) ? dish.allergens : [];
+      const matchedAllergens = dishAllergens.filter((al) =>
+        user.allergens.map((u) => String(u).toLowerCase()).includes(String(al).toLowerCase())
       );
       if (matchedAllergens.length > 0) {
         return {
@@ -132,15 +166,15 @@ function createMcpHandlers(store) {
         };
       }
 
-      const userDiet = (user.diet || "").toLowerCase();
-      if ((userDiet === "veg" || userDiet === "vegetarian") && dish.diet === "non-veg") {
+      const userDiet = String(user.diet || "").toLowerCase();
+      if ((userDiet === "veg" || userDiet === "vegetarian") && (dish.diet === "non-veg" || dish.veg === false)) {
         return { error: `GUARDRAIL BLOCK: '${dish.name}' breaks your vegetarian diet.` };
       }
       if (userDiet === "jain" && !dish.isJain) {
         return { error: `GUARDRAIL BLOCK: '${dish.name}' is not Jain-friendly.` };
       }
 
-      const qty = Math.max(1, Number(args.quantity || 1));
+      const qty = Math.max(1, Number(args.quantity || args.qty || 1));
       const addedBy = args.addedBy || user.name || "You";
       const existing = user.cart.find((i) => i.dishId === dish.id && i.addedBy === addedBy);
 
@@ -159,12 +193,13 @@ function createMcpHandlers(store) {
         });
       }
 
-      emitEvent(token, "cart_updated", { cart: user.cart });
+      if (activeStore.carts) activeStore.carts.set(token, user.cart);
+      emitEvent(activeStore, token, "cart_updated", { cart: user.cart });
       return { message: `Added ${qty}x ${dish.name} (${addedBy})`, cart: user.cart };
     },
 
-    view_cart: (token) => {
-      const user = getUser(token);
+    view_cart: (a, b) => {
+      const { user } = resolveUserAndToken(a, b);
       if (!user) return { error: "Unauthorized" };
       const total = user.cart.reduce((s, i) => s + i.price * i.quantity, 0);
       return {
@@ -175,12 +210,12 @@ function createMcpHandlers(store) {
       };
     },
 
-    create_group_cart: (token) => {
-      const user = getUser(token);
+    create_group_cart: (a, b) => {
+      const { token, user, activeStore } = resolveUserAndToken(a, b);
       if (!user) return { error: "Unauthorized" };
       if (!user.groupCode) {
         user.groupCode = "grp_" + uuidv4().slice(0, 6);
-        store.groups.set(user.groupCode, token);
+        activeStore.groups.set(user.groupCode, token);
       }
       return {
         groupCode: user.groupCode,
@@ -189,16 +224,19 @@ function createMcpHandlers(store) {
       };
     },
 
-    preview_order: (token) => {
-      const user = getUser(token);
+    preview_order: (a, b) => {
+      const { token, user, activeStore } = resolveUserAndToken(a, b);
       if (!user) return { error: "Unauthorized" };
       if (!user.cart.length) return { error: "Cart is empty." };
 
       const total = user.cart.reduce((s, i) => s + i.price * i.quantity, 0);
       const confirmationId = "conf_" + uuidv4().slice(0, 8);
-      store.confirmations.set(confirmationId, {
+      const requiresHighValueConfirm = total > 2000;
+
+      activeStore.confirmations.set(confirmationId, {
         token,
         total,
+        requiresHighValueConfirm,
         expiresAt: Date.now() + 5 * 60 * 1000,
         used: false,
       });
@@ -208,19 +246,18 @@ function createMcpHandlers(store) {
         cart: user.cart,
         total,
         withinBudget: total <= (user.budget || Infinity),
-        highValueWarning: total > 2000,
-        message:
-          total > 2000
-            ? "High-value order (> ₹2,000). Reply 'yes' to confirm."
-            : "Reply 'yes' to place order.",
+        highValueWarning: requiresHighValueConfirm,
+        message: requiresHighValueConfirm
+          ? "High-value order (> ₹2,000). Pass highValueConfirmed: true with confirmationId to place order."
+          : "Reply 'yes' to place order.",
       };
     },
 
-    place_order: (token, args = {}) => {
-      const user = getUser(token);
+    place_order: (a, b) => {
+      const { token, args, user, activeStore } = resolveUserAndToken(a, b);
       if (!user) return { error: "Unauthorized" };
 
-      const conf = store.confirmations.get(args.confirmationId);
+      const conf = activeStore.confirmations.get(args.confirmationId);
       if (!conf || conf.token !== token || conf.used || Date.now() > conf.expiresAt) {
         return {
           error: "GUARDRAIL BLOCK: Valid unexpired confirmationId from preview_order is required.",
@@ -228,69 +265,11 @@ function createMcpHandlers(store) {
       }
       if (!user.cart.length) return { error: "Cart is empty." };
 
-      conf.used = true;
-      const orderId = "ord_" + uuidv4().slice(0, 8);
       const total = user.cart.reduce((s, i) => s + i.price * i.quantity, 0);
-      const items = [...user.cart];
-
-      const order = {
-        orderId,
-        userToken: token,
-        items,
-        total,
-        status: "PLACED",
-        createdAt: Date.now(),
-      };
-
-      store.orders.set(orderId, order);
-      user.orderHistory.push({
-        orderId,
-        total,
-        items: items.map((i) => i.name),
-        at: new Date().toISOString(),
-      });
-      user.cart = [];
-
-      emitEvent(token, "order_placed", { order });
-      return { message: "Order placed!", order };
-    },
-
-    track_order: (token, args = {}) => {
-      const user = getUser(token);
-      if (!user) return { error: "Unauthorized" };
-      const order = store.orders.get(args.orderId);
-      if (!order || order.userToken !== token) return { error: "Order not found." };
-
-      const stages = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
-      if (order.status !== "CANCELLED") {
-        const sec = Math.floor((Date.now() - order.createdAt) / 1000);
-        const nextStatus = stages[Math.min(stages.length - 1, Math.floor(sec / 10))];
-        if (nextStatus !== order.status) {
-          order.status = nextStatus;
-          emitEvent(token, "order_status", { orderId: order.orderId, status: order.status });
-        }
+      if ((conf.requiresHighValueConfirm || total > 2000) && args.highValueConfirmed !== true) {
+        return {
+          error: "GUARDRAIL BLOCK: Order exceeds ₹2,000. Re-confirmation (highValueConfirmed: true) required.",
+        };
       }
-      return {
-        orderId: order.orderId,
-        status: order.status,
-        total: order.total,
-        items: order.items,
-      };
-    },
 
-    cancel_order: (token, args = {}) => {
-      const user = getUser(token);
-      if (!user) return { error: "Unauthorized" };
-      const order = store.orders.get(args.orderId);
-      if (!order || order.userToken !== token) return { error: "Order not found." };
-      if (["OUT_FOR_DELIVERY", "DELIVERED"].includes(order.status)) {
-        return { error: `Cannot cancel order in ${order.status} state.` };
-      }
-      order.status = "CANCELLED";
-      emitEvent(token, "order_status", { orderId: order.orderId, status: order.status });
-      return { message: "Order cancelled.", orderId: order.orderId, status: order.status };
-    },
-  };
-}
-
-module.exports = { createMcpHandlers };
+      conf.used = true;
